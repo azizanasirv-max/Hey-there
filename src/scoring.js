@@ -1,4 +1,4 @@
-import { analyzeAds, activeModel } from './nvidia.js';
+import { analyzeAds, activeModels } from './nvidia.js';
 
 const WEIGHTS = {
   product_service_clarity: 15,
@@ -38,6 +38,8 @@ export async function scoreAdvertiser(advertiser) {
     dimensionScores: normalized, dimensionReasons: analysis.dimension_reasons || {},
     summary: analysis.overall_summary || '', bestImprovementOpportunity: analysis.best_improvement_opportunity || '',
     recommendedConcept: analysis.recommended_cinematic_concept || '', missingEvidence: analysis.missing_evidence || [],
+    visualInspection: analysis.visualInspection || '', mediaEvidence: analysis.mediaEvidence || [],
+    participatingModels: analysis.participatingModels || activeModels,
     adCountAnalyzed: ads.length,
     ads: ads.map(ad => ({
       archiveId: ad.archiveId, pageName: ad.pageName, primaryText: ad.primaryText, headline: ad.headline,
@@ -45,6 +47,6 @@ export async function scoreAdvertiser(advertiser) {
       videoUrl: ad.videoUrl, imageUrl: ad.imageUrl, startDate: ad.startDate, platforms: ad.platforms,
       format: ad.format, videoAnalysisNote: ad.videoAnalysisNote || ''
     })),
-    model: activeModel, analyzedAt: new Date().toISOString()
+    models: activeModels, analyzedAt: new Date().toISOString()
   };
 }
