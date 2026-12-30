@@ -15,7 +15,11 @@ services:
         sync: false
       - key: NVIDIA_BASE_URL
         value: https://integrate.api.nvidia.com/v1
-      - key: NVIDIA_VL_MODEL
-        value: nvidia/nemotron-3.5-super-vl-120b-a12b
+      - key: NVIDIA_VISION_MODEL
+        value: nvidia/nemotron-nano-12b-v2-vl
+      - key: NVIDIA_REASONING_MODEL
+        value: moonshotai/kimi-k3.1-pro
+      - key: KIMI_REASONING_EFFORT
+        value: high
       - key: MAX_ADS_PER_ADVERTISER
         value: "2"
