@@ -1,46 +1,50 @@
-import { inspectCreative, scoreCreative, modelNames } from './nvidia.js';
+import { analyzeAds, activeModel } from './nvidia.js';
 
-function parseJson(text) {
-  const cleaned = String(text).replace(/^\s*```(?:json)?/i, '').replace(/```\\s*$/, '').trim();
-  try { return JSON.parse(cleaned); } catch {}
-  const start = cleaned.indexOf('{');
-  const end = cleaned.lastIndexOf('}');
-  if (start >= 0 && end > start) {
-    try { return JSON.parse(cleaned.slice(start, end + 1)); } catch {}
-  }
-  throw new Error('The AI response was not valid JSON.');
-}
+const WEIGHTS = {
+  product_service_clarity: 15,
+  visual_execution: 15,
+  opening_hook: 15,
+  storytelling_sequence: 10,
+  copy_message_quality: 10,
+  offer_and_cta: 10,
+  brand_distinctiveness: 10,
+  cinematic_video_opportunity: 15
+};
 
-export async function analyzeAdvertiser(advertiser) {
-  const ads = Array.isArray(advertiser.ads) ? advertiser.ads.slice(0, Number(process.env.MAX_ADS_PER_ADVERTISER) || 3) : [];
-  if (!ads.length) throw new Error('No ad creatives were returned for this advertiser.');
-  const observations = [];
-  for (const ad of ads) {
-    const raw = await inspectCreative(ad, advertiser.pageName || 'Unknown advertiser');
-    observations.push({
-      archiveId: ad.archiveId,
-      adText: ad.body,
-      headline: ad.title,
-      cta: ad.cta,
-      landingPage: ad.link,
-      mediaType: ad.videoUrl ? 'video' : ad.imageUrl ? 'image' : 'no media URL',
-      visualAnalysis: raw
-    });
+export async function scoreAdvertiser(advertiser) {
+  const ads = (advertiser.ads || []).slice(0, Number(process.env.MAX_ADS_PER_ADVERTISER) || 2);
+  if (!ads.length) throw new Error('No usable active ad records were returned.');
+  const analysis = await analyzeAds(advertiser, ads);
+  const scores = analysis.dimension_scores || {};
+  let weightedTotal = 0;
+  let availableWeight = 0;
+  const normalized = {};
+  for (const [key, weight] of Object.entries(WEIGHTS)) {
+    const value = scores[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      normalized[key] = Math.max(0, Math.min(100, value));
+      weightedTotal += normalized[key] * weight;
+      availableWeight += weight;
+    } else normalized[key] = null;
   }
-  const score = parseJson(await scoreCreative(advertiser, observations));
-  const numeric = Number(score.opportunity_score !== undefined ? score.opportunity_score : score.weighted_score);
+  const score = availableWeight ? Math.round((weightedTotal / availableWeight) * 10) / 10 : null;
+  const coverage = Math.round(availableWeight);
+  const modelConfidence = typeof analysis.confidence === 'number' ? Math.max(0, Math.min(100, analysis.confidence)) : 0;
+  const confidence = Math.round(modelConfidence * (0.55 + 0.45 * coverage / 100));
   return {
-    pageId: advertiser.pageId || '',
-    pageName: advertiser.pageName || 'Unknown advertiser',
-    searchKeywords: advertiser.searchKeywords || [],
-    adCountAnalyzed: observations.length,
-    ads: observations,
-    opportunityScore: Number.isFinite(numeric) ? Math.max(0, Math.min(100, Math.round(numeric * 10) / 10)) : null,
-    dimensionScores: score.dimension_scores || {},
-    confidence: score.confidence !== undefined ? score.confidence : null,
-    evidence: score.evidence || [],
-    recommendedCreativeDirection: score.recommended_creative_direction || '',
-    limitations: score.limitations || [],
-    models: modelNames
+    pageId: advertiser.pageId, pageName: advertiser.pageName, city: advertiser.city, niche: advertiser.niche,
+    country: advertiser.country, searchQuery: advertiser.searchQuery,
+    opportunityScore: score, confidence, scoreCoverage: coverage,
+    dimensionScores: normalized, dimensionReasons: analysis.dimension_reasons || {},
+    summary: analysis.overall_summary || '', bestImprovementOpportunity: analysis.best_improvement_opportunity || '',
+    recommendedConcept: analysis.recommended_cinematic_concept || '', missingEvidence: analysis.missing_evidence || [],
+    adCountAnalyzed: ads.length,
+    ads: ads.map(ad => ({
+      archiveId: ad.archiveId, pageName: ad.pageName, primaryText: ad.primaryText, headline: ad.headline,
+      description: ad.description, cta: ad.cta, destinationUrl: ad.destinationUrl, adLibraryUrl: ad.adLibraryUrl,
+      videoUrl: ad.videoUrl, imageUrl: ad.imageUrl, startDate: ad.startDate, platforms: ad.platforms,
+      format: ad.format, videoAnalysisNote: ad.videoAnalysisNote || ''
+    })),
+    model: activeModel, analyzedAt: new Date().toISOString()
   };
 }

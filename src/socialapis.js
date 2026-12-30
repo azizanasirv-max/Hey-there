@@ -1,97 +1,59 @@
 const BASE = 'https://api.socialapis.io';
 
-function firstValue(object, keys) {
-  for (const key of keys) {
-    const value = object && object[key];
-    if (value !== undefined && value !== null && value !== '') return value;
-  }
+function first(obj, keys) {
+  for (const key of keys) { const value = obj && obj[key]; if (value !== undefined && value !== null && value !== '') return value; }
   return null;
 }
-
-function findArrayDeep(value, depth = 0) {
-  if (!value || depth > 5) return [];
-  if (Array.isArray(value)) return value.some(x => x && typeof x === 'object') ? value : [];
-  if (typeof value !== 'object') return [];
-  for (const key of ['ads', 'results', 'items', 'data', 'ad_library']) {
-    const found = value[key];
-    if (Array.isArray(found)) return found;
-    if (found && typeof found === 'object') {
-      const nested = findArrayDeep(found, depth + 1);
-      if (nested.length) return nested;
-    }
-  }
-  for (const part of Object.values(value)) {
-    if (part && typeof part === 'object') {
-      const nested = findArrayDeep(part, depth + 1);
-      if (nested.length) return nested;
-    }
-  }
+function textValue(value) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(textValue).filter(Boolean).join('\n');
+  if (value && typeof value === 'object') return String(value.text || value.body || value.value || '');
+  return value == null ? '' : String(value);
+}
+function extractGroupedAds(payload) {
+  const groups = payload && payload.data && payload.data.ads;
+  if (Array.isArray(groups)) return groups.flatMap(group => Array.isArray(group) ? group.slice(0, 1) : (group && typeof group === 'object' ? [group] : []));
+  const rows = payload && (payload.ads || payload.results || payload.data);
+  if (Array.isArray(rows)) return rows.flatMap(group => Array.isArray(group) ? group.slice(0, 1) : [group]);
   return [];
 }
-
-function normalizeAd(ad) {
-  const snapshot = ad.snapshot || ad.creative || ad.ad_creative || ad.ad_snapshot || {};
+export function normalizeAd(ad) {
+  const snapshot = ad.snapshot || ad.creative || {};
   const cards = Array.isArray(snapshot.cards) ? snapshot.cards : [];
-  const imageUrl = firstValue(ad, ['image_url', 'imageUrl', 'thumbnail_url', 'thumbnailUrl', 'image']) ||
-    firstValue(snapshot, ['image_url', 'imageUrl', 'thumbnail_url', 'thumbnailUrl', 'image']) ||
-    firstValue(cards[0], ['image_url', 'imageUrl', 'resized_image_url', 'image']);
-  const videoUrl = firstValue(ad, ['video_url', 'videoUrl', 'video']) ||
-    firstValue(snapshot, ['video_url', 'videoUrl', 'video']) ||
-    firstValue(cards[0], ['video_url', 'videoUrl']);
-  const pageId = firstValue(ad, ['page_id', 'pageId', 'advertiser_page_id', 'actor_id']) || firstValue(snapshot, ['page_id', 'pageId']);
-  const pageName = firstValue(ad, ['page_name', 'pageName', 'advertiser_name', 'actor_name', 'page_title']) ||
-    firstValue(snapshot, ['page_name', 'pageName', 'page_title']);
-  const body = firstValue(ad, ['ad_creative_bodies', 'body', 'ad_text', 'text', 'primary_text', 'message']) ||
-    firstValue(snapshot, ['body', 'text', 'message', 'caption']) || firstValue(cards[0], ['body', 'text', 'title']);
-  const title = firstValue(ad, ['title', 'ad_creative_link_titles', 'headline']) ||
-    firstValue(snapshot, ['title', 'headline', 'link_title']) || firstValue(cards[0], ['title', 'link_title']);
-  const cta = firstValue(ad, ['cta_text', 'call_to_action', 'cta']) ||
-    firstValue(snapshot, ['cta_text', 'call_to_action', 'cta']) || firstValue(cards[0], ['cta_text', 'call_to_action']);
-  const link = firstValue(ad, ['link_url', 'destination_url', 'website_url', 'url']) ||
-    firstValue(snapshot, ['link_url', 'link', 'website_url']) || firstValue(cards[0], ['link_url', 'link']);
-  const archiveId = firstValue(ad, ['ad_archive_id', 'archive_id', 'id', 'ad_id']);
+  const card = cards[0] || {};
+  const body = textValue(first(snapshot, ['body', 'text'])) || textValue(first(card, ['body', 'text']));
+  const titleRaw = textValue(first(snapshot, ['title', 'headline']));
+  const cardTitle = textValue(first(card, ['title', 'link_title']));
+  const title = (!titleRaw || /\{\{.*?\}\}/.test(titleRaw)) ? cardTitle : titleRaw;
+  const snapshotBody = (!body || /\{\{.*?\}\}/.test(body)) ? textValue(first(card, ['body', 'text'])) : body;
+  const pageId = first(ad, ['page_id', 'pageId', 'advertiser_page_id', 'actor_id']);
+  const pageName = first(ad, ['page_name', 'pageName', 'advertiser_name', 'actor_name']);
+  const archiveId = first(ad, ['ad_archive_id', 'archive_id', 'id', 'ad_id']);
+  const videoUrl = first(ad, ['video_url', 'video_hd_url', 'video_sd_url']) || first(snapshot, ['video_url', 'video_hd_url', 'video_sd_url']) || first(card, ['video_url', 'video_hd_url', 'video_sd_url']);
+  const imageUrl = first(ad, ['image_url', 'thumbnail_url', 'image']) || first(snapshot, ['image_url', 'thumbnail_url', 'resized_image_url']) || first(card, ['image_url', 'resized_image_url', 'original_image_url', 'image']);
+  const link = first(snapshot, ['link_url', 'link']) || first(card, ['link_url', 'link']) || first(ad, ['link_url', 'destination_url', 'website_url']);
+  const start = first(ad, ['start_date', 'ad_delivery_start_time', 'start_time']);
+  const stop = first(ad, ['end_date', 'ad_delivery_stop_time', 'stop_time']);
   return {
-    archiveId: archiveId ? String(archiveId) : '',
-    pageId: pageId ? String(pageId) : '',
-    pageName: pageName ? String(pageName) : '',
-    body: Array.isArray(body) ? body.join('\n') : String(body || ''),
-    title: Array.isArray(title) ? title.join('\n') : String(title || ''),
-    cta: typeof cta === 'object' ? JSON.stringify(cta) : String(cta || ''),
-    link: String(link || ''),
-    imageUrl: typeof imageUrl === 'string' ? imageUrl : '',
-    videoUrl: typeof videoUrl === 'string' ? videoUrl : '',
-    raw: ad
+    archiveId: archiveId ? String(archiveId) : '', pageId: pageId ? String(pageId) : '', pageName: pageName || '',
+    primaryText: snapshotBody, headline: title, description: textValue(first(snapshot, ['description'])) || textValue(first(card, ['description'])),
+    cta: textValue(first(snapshot, ['cta_text', 'call_to_action'])) || textValue(first(card, ['cta_text', 'call_to_action'])),
+    destinationUrl: link || '', adLibraryUrl: archiveId ? 'https://www.facebook.com/ads/library/?id=' + encodeURIComponent(String(archiveId)) : '',
+    videoUrl: typeof videoUrl === 'string' ? videoUrl : '', imageUrl: typeof imageUrl === 'string' ? imageUrl : '',
+    startDate: typeof start === 'number' ? new Date(start * 1000).toISOString() : (start || ''),
+    stopDate: typeof stop === 'number' ? new Date(stop * 1000).toISOString() : (stop || ''),
+    isActive: ad.is_active !== false, platforms: Array.isArray(ad.publisher_platform) ? ad.publisher_platform : [], format: snapshot.display_format || '', raw: ad
   };
 }
-
-export async function searchAds(params) {
-  const url = new URL('/facebook/ads/search', BASE);
-  const body = {
-    query: params.query,
-    country: params.country || 'US',
-    activeStatus: params.activeStatus || 'Active',
-    sort_data: params.sort_data || 'recent'
-  };
-  if (params.ad_page_id) body.ad_page_id = params.ad_page_id;
-  if (params.end_cursor) body.end_cursor = params.end_cursor;
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'x-api-token': process.env.SOCIALAPIS_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30000)
+export async function searchAds({ query, country = 'US', activeStatus = 'Active', cursor = null }) {
+  const response = await fetch(BASE + '/facebook/ads/search', {
+    method: 'POST', headers: { 'x-api-token': process.env.SOCIALAPIS_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ query, country, activeStatus, sort_data: 'recent', ...(cursor ? { end_cursor: cursor } : {}) }),
+    signal: AbortSignal.timeout(45000)
   });
-  const text = await response.text();
-  let json;
-  try { json = JSON.parse(text); } catch { json = { message: text }; }
-  if (!response.ok) {
-    const error = new Error(json.message || json.error || ('SocialAPIs returned HTTP ' + response.status));
-    error.status = response.status;
-    throw error;
-  }
-  const rows = findArrayDeep(json);
-  const ads = rows.map(normalizeAd).filter(ad => ad.archiveId || ad.pageId || ad.pageName);
-  const pageInfo = (json.data && (json.data.page_info || json.data.paging)) || json.page_info || json.paging || {};
-  const nextCursor = firstValue(pageInfo, ['end_cursor', 'next_cursor']) || firstValue(json, ['end_cursor', 'next_cursor']);
-  return { ads, nextCursor: nextCursor ? String(nextCursor) : null, raw: json };
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) { const error = new Error((payload && payload.message) || (payload && payload.error) || ('SocialAPIs HTTP ' + response.status)); error.status = response.status; error.requestId = response.headers.get('x-request-id') || (payload && payload.request_id) || ''; throw error; }
+  const ads = extractGroupedAds(payload).map(normalizeAd).filter(ad => ad.archiveId || ad.pageId);
+  const pageInfo = payload && payload.data && payload.data.page_info ? payload.data.page_info : {};
+  return { ads, nextCursor: pageInfo.end_cursor || null, hasNextPage: Boolean(pageInfo.has_next_page), requestId: payload.request_id || response.headers.get('x-request-id') || '', creditsDeducted: response.headers.get('x-socialapis-credits-deducted') || '' };
 }

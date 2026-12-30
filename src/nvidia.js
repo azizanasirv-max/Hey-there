@@ -1,52 +1,68 @@
 const BASE = (process.env.NVIDIA_BASE_URL || 'https://integrate.api.nvidia.com/v1').replace(/\/$/, '');
-const VL_MODEL = process.env.NVIDIA_VL_MODEL || 'nvidia/nemotron-3.5-super-vl-120b-a12b';
-const REASONING_MODEL = process.env.NVIDIA_REASONING_MODEL || 'nvidia/nemotron-3-ultra-550b-a55b';
+const MODEL = process.env.NVIDIA_VL_MODEL || 'nvidia/nemotron-3.5-super-vl-120b-a12b';
 
-async function completion(model, messages, maxTokens = 4096) {
+async function videoAsDataUrl(url) {
+  if (!url || !/^https:\/\//i.test(url)) return null;
+  const response = await fetch(url, { signal: AbortSignal.timeout(25000), redirect: 'follow' });
+  if (!response.ok) throw new Error('Could not fetch ad video (HTTP ' + response.status + ').');
+  const type = (response.headers.get('content-type') || '').split(';')[0].toLowerCase();
+  if (!type.startsWith('video/')) throw new Error('The supplied creative URL is not a video content type.');
+  const declaredSize = Number(response.headers.get('content-length') || 0);
+  if (declaredSize > 22 * 1024 * 1024) throw new Error('Video exceeds the 22 MB analysis limit.');
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length > 22 * 1024 * 1024) throw new Error('Video exceeds the 22 MB analysis limit.');
+  return 'data:' + (type === 'video/quicktime' ? 'video/mp4' : type) + ';base64,' + bytes.toString('base64');
+}
+async function callModel(messages) {
   const response = await fetch(BASE + '/chat/completions', {
-    method: 'POST',
-    headers: { authorization: 'Bearer ' + process.env.NVIDIA_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ model, messages, temperature: 0.2, top_p: 0.9, max_tokens: maxTokens, stream: false }),
-    signal: AbortSignal.timeout(120000)
+    method: 'POST', headers: { authorization: 'Bearer ' + process.env.NVIDIA_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ model: MODEL, messages, temperature: 0.2, top_p: 0.95, max_tokens: 8192, stream: false, chat_template_kwargs: { enable_thinking: false } }),
+    signal: AbortSignal.timeout(180000)
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error((payload.error && payload.error.message) || payload.message || ('NVIDIA API returned HTTP ' + response.status));
-  const content = payload.choices && payload.choices[0] && payload.choices[0].message && payload.choices[0].message.content;
-  if (!content) throw new Error('NVIDIA returned an empty completion.');
-  return typeof content === 'string' ? content : JSON.stringify(content);
+  if (!response.ok) throw new Error((payload && payload.error && payload.error.message) || (payload && payload.message) || ('NVIDIA NIM HTTP ' + response.status));
+  const message = payload && payload.choices && payload.choices[0] && payload.choices[0].message;
+  const result = message && message.content;
+  if (!result) throw new Error('NVIDIA returned an empty answer. Check model availability and API access.');
+  return typeof result === 'string' ? result : JSON.stringify(result);
 }
-
-export async function inspectCreative(ad, advertiserName) {
-  const text = [
-    'Analyze this real commercial advertisement as a creative strategist.',
-    'Advertiser: ' + advertiserName,
-    'Primary text: ' + (ad.body || '(not supplied)'),
-    'Headline: ' + (ad.title || '(not supplied)'),
-    'CTA: ' + (ad.cta || '(not supplied)'),
-    'Destination URL: ' + (ad.link || '(not supplied)'),
-    'Identify observable strengths and weaknesses only. Do not infer spend, sales, ROAS, conversion rate, audience targeting, or business performance.',
-    'Return concise JSON with keys: product_presentation, visual_quality, hook_strength, storytelling, copy_effectiveness, cinematic_opportunity, observations, evidence, missing_data. Each criterion should be a short evidence-based observation, not a numeric score.'
-  ].join('\n');
-  const content = [{ type: 'text', text }];
-  if (ad.imageUrl) content.push({ type: 'image_url', image_url: { url: ad.imageUrl } });
-  // Video analysis is only attempted if the selected NVIDIA model accepts video_url content.
-  if (!ad.imageUrl && ad.videoUrl) content.push({ type: 'video_url', video_url: { url: ad.videoUrl } });
-  return completion(VL_MODEL, [{ role: 'user', content }], 4096);
+function parseJson(text) {
+  const clean = String(text).replace(/^\s*```(?:json)?/i, '').replace(/```\s*$/, '').trim();
+  try { return JSON.parse(clean); } catch (_) {}
+  const first = clean.indexOf('{'); const last = clean.lastIndexOf('}');
+  if (first >= 0 && last > first) { try { return JSON.parse(clean.slice(first, last + 1)); } catch (_) {} }
+  throw new Error('NVIDIA response was not valid JSON.');
 }
-
-export async function scoreCreative(advertiser, creativeObservations) {
+export async function analyzeAds(advertiser, ads) {
+  const content = [];
+  const adSummaries = [];
+  for (let i = 0; i < ads.length; i++) {
+    const ad = ads[i];
+    adSummaries.push({ ad_number: i + 1, primary_text: ad.primaryText, headline: ad.headline, description: ad.description, cta: ad.cta, destination_url: ad.destinationUrl, format: ad.format, platforms: ad.platforms, video_available: Boolean(ad.videoUrl), image_available: Boolean(ad.imageUrl) });
+    content.push({ type: 'text', text: 'ADVERTISEMENT ' + (i + 1) + ' METADATA:\n' + JSON.stringify(adSummaries[i]) });
+    if (ad.videoUrl) {
+      try {
+        const videoData = await videoAsDataUrl(ad.videoUrl);
+        if (videoData) content.push({ type: 'video_url', video_url: { url: videoData } });
+        else if (ad.imageUrl) content.push({ type: 'image_url', image_url: { url: ad.imageUrl } });
+      } catch (error) { ad.videoAnalysisNote = error.message; if (ad.imageUrl) content.push({ type: 'image_url', image_url: { url: ad.imageUrl } }); }
+    } else if (ad.imageUrl) content.push({ type: 'image_url', image_url: { url: ad.imageUrl } });
+  }
   const prompt = [
-    'You are a strict commercial advertising creative auditor. Score opportunity for a specialist cinematic AI-ad production service.',
-    'Higher scores mean stronger observable creative weaknesses and a better creative-service opportunity. This is NOT a prediction of sales failure or ad profitability.',
-    'Score each dimension 0-100: 0 means ad is already strong and has little creative improvement opportunity; 100 means clear substantial weakness.',
-    'Weights: product_presentation 20%, visual_quality 20%, hook_strength 15%, storytelling 15%, copy_effectiveness 15%, cinematic_video_opportunity 15%.',
-    'Use only evidence supplied. If evidence is missing, use null and explain; do not invent a weakness.',
-    'Return valid JSON only with: opportunity_score (0-100), dimension_scores (six numeric 0-100 scores or null), weighted_score, confidence (0-100), evidence (array), recommended_creative_direction (one concise idea), limitations (array).',
-    'Opportunity score is the weighted mean of available dimensions, re-normalized across available weights. Round to one decimal.',
-    'Advertiser: ' + advertiser.pageName,
-    'Creative observations: ' + JSON.stringify(creativeObservations)
+    'You are a rigorous senior commercial advertising creative auditor assessing opportunity for a specialist cinematic AI advertising studio.',
+    'Business: ' + advertiser.pageName,
+    'User-entered city: ' + advertiser.city + ', United States. Niche: ' + advertiser.niche + '.',
+    'Analyze only the actual visible or supplied creative and copy. Score CREATIVE IMPROVEMENT OPPORTUNITY, not business failure or campaign profitability.',
+    'Score each dimension 0 to 100: 0 = no obvious creative improvement needed; 100 = severe, clearly evidenced creative weakness or major fit for cinematic improvement.',
+    'Dimensions and weights: product_service_clarity 15, visual_execution 15, opening_hook 15, storytelling_sequence 10, copy_message_quality 10, offer_and_cta 10, brand_distinctiveness 10, cinematic_video_opportunity 15.',
+    'Missing media, unavailable links, unknown business details, or unsupported inference are NOT weaknesses. Mark score null and explain missing evidence. Never invent facts.',
+    'A static image may be appropriate; do not automatically penalize static format. Assess actual quality and whether a moving story could materially improve explanation or product desire.',
+    'Look for concrete issues: unclear product demonstration, generic visuals, weak first-frame message, absent story, vague copy, weak CTA, indistinct brand presentation, or a clear cinematic storytelling opportunity.',
+    'Never infer ad spend, impressions, ROAS, conversions, sales, audience targeting, or customer sentiment.',
+    'Return JSON only with dimension_scores (all eight named dimensions, numeric 0-100 or null), dimension_reasons (same keys), ad_level_findings (array), overall_summary, best_improvement_opportunity, recommended_cinematic_concept, missing_evidence (array), confidence (0-100).',
+    'Ad metadata: ' + JSON.stringify(adSummaries)
   ].join('\n\n');
-  return completion(REASONING_MODEL, [{ role: 'user', content: prompt }], 4096);
+  content.unshift({ type: 'text', text: prompt });
+  return parseJson(await callModel([{ role: 'user', content }]));
 }
-
-export const modelNames = { vision: VL_MODEL, reasoning: REASONING_MODEL };
+export const activeModel = MODEL;
