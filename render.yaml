@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: meta-ad-opportunity-scout
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SOCIALAPIS_API_KEY
+        sync: false
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: NVIDIA_VL_MODEL
+        value: nvidia/nemotron-3.5-super-vl-120b-a12b
+      - key: NVIDIA_REASONING_MODEL
+        value: nvidia/nemotron-3-ultra-550b-a55b
