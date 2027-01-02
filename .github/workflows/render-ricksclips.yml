@@ -4,13 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       look:
-        description: "Starter scene look"
+        description: "Choose the short story"
         required: true
-        default: "final"
+        default: "survival"
         type: choice
         options:
           - final
           - v1
+          - survival
+          - survival
       render_scale:
         description: "0.5 = faster 540x960 preview; 1 = full 1080x1920"
         required: true
@@ -60,7 +62,10 @@ jobs:
         env:
           RENDER_SCALE: ${{ inputs.render_scale }}
         working-directory: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts/starter
-        run: npx remotion render src/index.ts Hook out/ricksclips-preview.mp4 --gl=swangle --scale="$RENDER_SCALE" --props=props.json
+        run: cp "$GITHUB_WORKSPACE/overrides/Root.tsx" src/Root.tsx
+          cp "$GITHUB_WORKSPACE/overrides/Survival.tsx" src/Survival.tsx
+          cp "$GITHUB_WORKSPACE/overrides/remotion.config.ts" remotion.config.ts
+          npx remotion render src/index.ts Hook out/ricksclips-preview.mp4 --gl=swangle --scale="$RENDER_SCALE" --props=props.json
 
       - name: Upload MP4
         uses: actions/upload-artifact@v4
