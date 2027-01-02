@@ -1,0 +1,57 @@
+name: render-script-video
+
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: 'JSON: {"scenes":[{"text":"...","seconds":3,"color":"#3b5bdb"}]} (1-8 scenes, text <=120 chars)'
+        required: true
+        type: string
+      request_id:
+        description: "Name for the output file (letters, numbers, hyphens, underscores)"
+        required: false
+        default: "run"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: render-pipeline
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Validate script
+        env:
+          SCRIPT: ${{ inputs.script }}
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          echo "$SCRIPT" | jq -e '
+            (keys == ["scenes"])
+            and (.scenes | type == "array" and length >= 1 and length <= 8)
+            and all(.scenes[];
+              (.text | type == "string" and length > 0 and length <= 120)
+              and ((.seconds // 3) | type == "number" and . >= 1 and . <= 8)
+              and ((.color // "#3b5bdb") | test("^#[0-9a-fA-F]{6}$")))
+          ' > /dev/null || { echo "Invalid script"; exit 1; }
+          [[ "$REQUEST_ID" =~ ^[A-Za-z0-9_-]{1,60}$ ]] || { echo "Invalid request_id"; exit 1; }
+          echo "$SCRIPT" > props.json
+
+      - name: Render video
+        run: mkdir -p out && npx remotion render src/index.ts Script "out/${{ inputs.request_id }}.mp4" --props=props.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-${{ inputs.request_id }}
+          path: out/${{ inputs.request_id }}.mp4
