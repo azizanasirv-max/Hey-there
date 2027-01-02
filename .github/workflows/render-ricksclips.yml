@@ -64,6 +64,25 @@ jobs:
         run: |
           python studio/studio.py forge --frames 0-131 --video --res "$RENDER_RES" --samples 20 --device cpu --work "$RUNNER_TEMP/ricks-studio-work" --out "$GITHUB_WORKSPACE/studio-output"
 
+      - name: Diagnose Studio puppet-card failure
+        if: always()
+        working-directory: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts
+        run: |
+          echo "=== Studio logs ==="
+          find "$RUNNER_TEMP/ricks-studio-work" -maxdepth 3 -type f -print 2>/dev/null || true
+          echo "=== cards1 log ==="
+          if [ -f "$RUNNER_TEMP/ricks-studio-work/log/cards1.log" ]; then
+            cat "$RUNNER_TEMP/ricks-studio-work/log/cards1.log"
+          fi
+          echo "=== Browser executables ==="
+          find studio/puppets/.browser "$RUNNER_TEMP" -type f -name 'chrome-headless-shell' -o -name 'chrome' 2>/dev/null | head -20
+          echo "=== Missing shared libraries ==="
+          BROWSER="$(find studio/puppets/.browser "$RUNNER_TEMP" -type f -name 'chrome-headless-shell' 2>/dev/null | head -1)"
+          if [ -n "$BROWSER" ]; then
+            ldd "$BROWSER" | grep 'not found' || true
+            "$BROWSER" --version || true
+          fi
+
       - name: Upload Studio render and test frames
         uses: actions/upload-artifact@v4
         with:
