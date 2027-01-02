@@ -1,73 +1,75 @@
-name: render-ricksclips-short
+name: render-ricksclips-studio
 
 on:
   workflow_dispatch:
     inputs:
-      look:
-        description: "Choose the short story"
-        required: true
-        default: "survival"
-        type: choice
-        options:
-          - final
-          - v1
-          - survival
       render_scale:
-        description: "0.5 = faster 540x960 preview; 1 = full 1080x1920"
+        description: "Studio render resolution"
         required: true
-        default: "0.5"
+        default: "540x960"
         type: choice
         options:
-          - "0.5"
-          - "1"
+          - "540x960"
+          - "1080x1920"
 
 permissions:
   contents: read
 
 jobs:
-  render:
+  render-studio:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
-      - name: Check out this repository and its Ricks Clips submodule
+      - name: Check out repository and pinned Ricks Clips source
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts/starter/package-lock.json
+          node-version: "20"
 
-      - name: Install dependencies
-        working-directory: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts/starter
-        run: npm ci
-
-
-      - name: Prepare render props
-        env:
-          LOOK: ${{ inputs.look }}
-        working-directory: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts/starter
+      - name: Install Studio Python requirements
         run: |
-          mkdir -p out
-          jq -n --arg look "$LOOK" '{look:$look, bodyTurn:0.35, lampX:0, cameraAngle:0}' > props.json
+          python -m pip install --upgrade pip
+          python -m pip install numpy opencv-python
 
-      - name: Render Ricks Clips starter short
-        env:
-          RENDER_SCALE: ${{ inputs.render_scale }}
-        working-directory: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts/starter
+      - name: Install Blender 5.2 LTS
         run: |
-          cp "$GITHUB_WORKSPACE/overrides/Root.tsx" src/Root.tsx
-          cp "$GITHUB_WORKSPACE/overrides/Survival.tsx" src/Survival.tsx
-          cp "$GITHUB_WORKSPACE/overrides/remotion.config.ts" remotion.config.ts
-          npx remotion render src/index.ts Hook out/ricksclips-preview.mp4 --scale="$RENDER_SCALE" --props=props.json
+          sudo apt-get update
+          sudo apt-get install -y xz-utils libx11-6 libxi6 libxrender1 libxxf86vm1 libxfixes3 libxkbcommon0 libsm6 libgl1 libegl1 libglib2.0-0 libdbus-1-3 libfontconfig1 libfreetype6
+          mkdir -p "$RUNNER_TEMP/blender"
+          curl -fL --retry 3 https://download.blender.org/release/Blender5.2/blender-5.2.5-linux-x64.tar.xz -o "$RUNNER_TEMP/blender.tar.xz"
+          tar -xJf "$RUNNER_TEMP/blender.tar.xz" -C "$RUNNER_TEMP/blender" --strip-components=1
+          echo "$RUNNER_TEMP/blender" >> "$GITHUB_PATH"
+          echo "BLENDER=$RUNNER_TEMP/blender/blender" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/blender/blender" --version
 
-      - name: Upload MP4
+      - name: Verify Studio prerequisites
+        working-directory: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts
+        run: |
+          python studio/studio.py check
+          node --version
+
+      - name: Render the official Studio-route reference example
+        working-directory: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts
+        env:
+          RENDER_RES: ${{ inputs.render_scale }}
+        run: |
+          python studio/studio.py forge --frames 0-131 --video --res "$RENDER_RES" --samples 20 --device cpu --work "$RUNNER_TEMP/ricks-studio-work" --out "$GITHUB_WORKSPACE/studio-output"
+
+      - name: Upload Studio render and test frames
         uses: actions/upload-artifact@v4
         with:
-          name: ricksclips-short
-          path: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts/starter/out/ricksclips-preview.mp4
+          name: ricksclips-studio-route-reference
+          path: |
+            studio-output/forge.mp4
+            studio-output/f_*.png
           if-no-files-found: error
           retention-days: 14
