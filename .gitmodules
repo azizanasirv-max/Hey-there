@@ -1,0 +1,3 @@
+[submodule "vendor/ricksclips-style-shorts"]
+	path = vendor/ricksclips-style-shorts
+	url = https://github.com/WinkLore/ricksclips-style-shorts.git
