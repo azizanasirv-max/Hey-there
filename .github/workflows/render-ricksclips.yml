@@ -44,6 +44,10 @@ jobs:
         working-directory: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts/starter
         run: npm ci
 
+      - name: Verify software WebGL renderer
+        working-directory: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts/starter
+        run: npx remotion gpu --gl=swangle
+
       - name: Prepare render props
         env:
           LOOK: ${{ inputs.look }}
@@ -56,7 +60,7 @@ jobs:
         env:
           RENDER_SCALE: ${{ inputs.render_scale }}
         working-directory: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts/starter
-        run: npx remotion render src/index.ts Hook out/ricksclips-preview.mp4 --scale="$RENDER_SCALE" --props=props.json
+        run: npx remotion render src/index.ts Hook out/ricksclips-preview.mp4 --gl=swangle --scale="$RENDER_SCALE" --props=props.json
 
       - name: Upload MP4
         uses: actions/upload-artifact@v4
