@@ -51,11 +51,30 @@ jobs:
           echo "BLENDER=$RUNNER_TEMP/blender/blender" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/blender/blender" --version
 
+      - name: Install a known headless Chrome and FFmpeg
+        run: |
+          curl -fL --retry 3 https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o "$RUNNER_TEMP/google-chrome.deb"
+          sudo apt-get install -y ffmpeg "$RUNNER_TEMP/google-chrome.deb"
+          google-chrome --version
+          ffmpeg -version | head -1
+          cat > "$RUNNER_TEMP/studio-chrome" <<'WRAPPER'
+          #!/usr/bin/env bash
+          exec /usr/bin/google-chrome --no-sandbox --disable-dev-shm-usage "$@" >> "${RUNNER_TEMP}/studio-chrome.log" 2>&1
+          WRAPPER
+          chmod +x "$RUNNER_TEMP/studio-chrome"
+          echo "STUDIO_CHROME=$RUNNER_TEMP/studio-chrome" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/studio-chrome" --headless --disable-gpu --no-first-run --window-size=80,80 --screenshot="$RUNNER_TEMP/chrome-preflight.png" 'data:text/html,<html><body>studio-browser-ok</body></html>'
+          test -s "$RUNNER_TEMP/chrome-preflight.png"
+          file "$RUNNER_TEMP/chrome-preflight.png"
+
       - name: Verify Studio prerequisites
         working-directory: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts
         run: |
           python studio/studio.py check
           node --version
+          test -x "$STUDIO_CHROME"
+          test -x "$BLENDER"
+          command -v ffmpeg
 
       - name: Render the official Studio-route reference example
         working-directory: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts
@@ -63,27 +82,36 @@ jobs:
           RENDER_RES: ${{ inputs.render_scale }}
         run: |
           python studio/studio.py forge --frames 0-131 --video --res "$RENDER_RES" --samples 20 --device cpu --work "$RUNNER_TEMP/ricks-studio-work" --out "$GITHUB_WORKSPACE/studio-output"
+          test -s "$GITHUB_WORKSPACE/studio-output/forge.mp4"
+          test "$(find "$GITHUB_WORKSPACE/studio-output" -maxdepth 1 -name 'f_*.png' | wc -l)" -ge 132
 
-      - name: Diagnose Studio puppet-card failure
+      - name: Diagnose Studio render
         if: always()
-        working-directory: vendor/ricksclips-style-shorts/plugins/ricksclips-style-shorts/skills/ricksclips-style-shorts
         run: |
-          echo "=== Studio logs ==="
-          find "$RUNNER_TEMP/ricks-studio-work" -maxdepth 3 -type f -print 2>/dev/null || true
-          echo "=== cards1 log ==="
-          if [ -f "$RUNNER_TEMP/ricks-studio-work/log/cards1.log" ]; then
-            cat "$RUNNER_TEMP/ricks-studio-work/log/cards1.log"
-          fi
-          echo "=== Browser executables ==="
-          find studio/puppets/.browser "$RUNNER_TEMP" -type f -name 'chrome-headless-shell' -o -name 'chrome' 2>/dev/null | head -20
-          echo "=== Missing shared libraries ==="
-          BROWSER="$(find studio/puppets/.browser "$RUNNER_TEMP" -type f -name 'chrome-headless-shell' 2>/dev/null | head -1)"
-          if [ -n "$BROWSER" ]; then
-            ldd "$BROWSER" | grep 'not found' || true
-            "$BROWSER" --version || true
-          fi
+          echo "=== Studio step logs ==="
+          find "$RUNNER_TEMP/ricks-studio-work/log" -maxdepth 1 -type f -print -exec tail -n 100 {} \; 2>/dev/null || true
+          echo "=== Chrome log ==="
+          cat "$RUNNER_TEMP/studio-chrome.log" 2>/dev/null || true
+          echo "=== Browser package ==="
+          google-chrome --version 2>/dev/null || true
+          ldd /opt/google/chrome/chrome 2>/dev/null | grep 'not found' || true
+          echo "=== Output files ==="
+          find "$GITHUB_WORKSPACE/studio-output" -maxdepth 1 -type f -printf '%f %s bytes\n' 2>/dev/null || true
+
+      - name: Upload Studio diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ricksclips-studio-diagnostics
+          path: |
+            ${{ runner.temp }}/ricks-studio-work/log/
+            ${{ runner.temp }}/studio-chrome.log
+            ${{ runner.temp }}/chrome-preflight.png
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Upload Studio render and test frames
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: ricksclips-studio-route-reference
